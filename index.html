@@ -57,7 +57,7 @@
 <body>
 <header>
     <h1>OLD PREFECTS' ASSOCIATION &bull; ATTENDANCE</h1>
-    <p>Scan the QR on the member ID card. Only cards that match the Google Sheet are accepted.</p>
+    <p>Scan the QR on the member ID card. Only tokens that exist in the Google Sheet are accepted.</p>
 </header>
 
 <main>
@@ -98,9 +98,9 @@
 
     <section class="card">
         <details>
-            <summary>Camera not working? Paste the QR text instead</summary>
+            <summary>Camera not working? Type the QR token instead</summary>
             <div style="margin-top:10px">
-                <textarea id="manual" rows="2" placeholder="OPA|OPAGCC2012005F|XXXXXXXXXX"></textarea>
+                <textarea id="manual" rows="2" placeholder="K7Q2M9XA"></textarea>
                 <button class="btn-small" id="manualBtn" type="button" style="margin-top:8px">Check</button>
                 <p class="muted" style="margin:8px 0 0">The camera needs a secure (https) page. If you opened this file directly from your phone storage, host it on GitHub Pages / Netlify first.</p>
             </div>
@@ -111,10 +111,22 @@
 <canvas id="canvas" style="display:none"></canvas>
 
 <script>
-    const GOOGLE_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbzmoS9Qhqne1O5Ce61zYBdpmCDqhDDX8X8ONKFn_Gy21Oht8Kr5aNaS6bQdACONSMXF2w/exec';
+    const GOOGLE_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbyOUOGl0qtUG1ZO9yPr18vvIGD1Xobz1XxQzEpfmawh6rX_UO_iMe2cKmCXnzZntiFZEw/exec';
 
     const $ = id => document.getElementById(id);
-    const QR_PATTERN = /^OPA\|OPAGCC\d{7,10}[A-Z]\|[A-Z0-9]{6,64}$/;
+    const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    const sessionSeen = new Set();   // token|event already accepted in this session (saves a network call)
+    try { $('eventName').value = localStorage.getItem('opa_scan_event') || ''; $('pin').value = localStorage.getItem('opa_scan_pin') || ''; } catch (_) {}
+    function feedback(type) {
+        try { if (navigator.vibrate) navigator.vibrate(type === 'ok' ? 120 : [80, 60, 80]); } catch (_) {}
+        try {
+            const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
+            const a = new AC(), o = a.createOscillator(), g = a.createGain();
+            o.frequency.value = type === 'ok' ? 880 : 220; g.gain.value = 0.15;
+            o.connect(g); g.connect(a.destination); o.start(); o.stop(a.currentTime + 0.15);
+        } catch (_) {}
+    }
+    const QR_PATTERN = /^[A-Z0-9]{8}$/;   // QR contains ONLY the token issued by the Google Sheet
 
     const video = $('video');
     const canvas = $('canvas');
@@ -141,9 +153,9 @@
         const el = $('result');
         el.className = type;
         el.innerHTML =
-            `<div class="big">${big}</div>` +
-            (name ? `<div class="name">${name}</div>` : '') +
-            (sub ? `<div class="sub">${sub}</div>` : '');
+            `<div class="big">${esc(big)}</div>` +
+            (name ? `<div class="name">${esc(name)}</div>` : '') +
+            (sub ? `<div class="sub">${esc(sub)}</div>` : '');
         el.style.display = 'block';
     }
 
@@ -151,7 +163,7 @@
         const log = $('log');
         if (log.querySelector('.muted')) log.innerHTML = '';
         const li = document.createElement('li');
-        li.innerHTML = `<div><strong>${detail}</strong></div><span class="tag ${type}">${label}</span>`;
+        li.innerHTML = `<div><strong>${esc(detail)}</strong></div><span class="tag ${type}">${label}</span>`;
         log.prepend(li);
     }
 
@@ -162,7 +174,7 @@
     }
 
     async function sendAttendance(qrText) {
-        const text = (qrText || '').trim();
+        const text = (qrText || '').trim().toUpperCase();
         const eventName = $('eventName').value.trim();
 
         if (!eventName) {
@@ -170,9 +182,18 @@
             return;
         }
         if (!QR_PATTERN.test(text)) {
-            bumpCount('bad');
-            showResult('bad', 'REJECTED', '', 'Invalid QR format.');
+            bumpCount('bad'); feedback('bad');
+            showResult('bad', 'REJECTED', '', 'Invalid QR (not an OPA token).');
             addLog('bad', 'REJECTED', text.slice(0, 32) || 'EMPTY');
+            return;
+        }
+        try { localStorage.setItem('opa_scan_event', eventName); localStorage.setItem('opa_scan_pin', $('pin').value.trim()); } catch (_) {}
+
+        const key = text + '|' + eventName.toLowerCase();
+        if (sessionSeen.has(key)) {
+            bumpCount('dup'); feedback('bad');
+            showResult('dup', 'ALREADY MARKED', '', 'Scanned earlier in this session.');
+            addLog('dup', 'ALREADY', text);
             return;
         }
 
@@ -180,10 +201,12 @@
         setStatus('Sending to Google Sheet...');
         showResult('wait', 'CHECKING...', '', 'Contacting Google Sheet...');
 
+        const ctl = new AbortController();
+        const timer = setTimeout(() => ctl.abort(), 20000);
         try {
             const payload = {
                 action: 'attend',
-                qr: text,
+                token: text,
                 event: eventName,
                 pin: $('pin').value.trim(),
                 device: navigator.userAgent.slice(0, 60)
@@ -191,14 +214,15 @@
             const res = await fetch(GOOGLE_SCRIPT_URL, {
                 method: 'POST',
                 headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-                body: JSON.stringify(payload)
+                body: JSON.stringify(payload),
+                signal: ctl.signal
             });
             const raw = await res.text();
             let data = {};
             try {
                 data = JSON.parse(raw);
             } catch (_) {
-                throw new Error('Invalid JSON from Apps Script');
+                throw new Error('Invalid reply - re-deploy the Apps Script (New version)');
             }
 
             const status = String(data.status || data.result || '').toLowerCase();
@@ -206,23 +230,27 @@
             const sub = data.message || data.reason || (data.at ? `Marked at ${data.at}` : '');
 
             if (status === 'ok' || status === 'accepted') {
-                bumpCount('ok');
+                sessionSeen.add(key);
+                bumpCount('ok'); feedback('ok');
                 showResult('ok', 'ACCEPTED', memberName, sub || eventName);
                 addLog('ok', 'ACCEPTED', memberName || text);
             } else if (status === 'duplicate' || status === 'already') {
-                bumpCount('dup');
+                sessionSeen.add(key);
+                bumpCount('dup'); feedback('bad');
                 showResult('dup', 'ALREADY MARKED', memberName, sub || eventName);
                 addLog('dup', 'ALREADY', memberName || text);
             } else {
-                bumpCount('bad');
-                showResult('bad', 'REJECTED', memberName, sub || 'Not matched');
+                if (status === 'pin') $('pinRow').style.display = 'flex';
+                bumpCount('bad'); feedback('bad');
+                showResult('bad', status === 'pin' ? 'PIN REQUIRED' : 'REJECTED', memberName, sub || 'Not matched');
                 addLog('bad', 'REJECTED', memberName || text);
             }
         } catch (err) {
-            bumpCount('bad');
-            showResult('bad', 'NETWORK ERROR', '', err.message || 'Could not reach Apps Script');
+            bumpCount('bad'); feedback('bad');
+            showResult('bad', 'NETWORK ERROR', '', err.name === 'AbortError' ? 'Timed out - scan again.' : (err.message || 'Could not reach Apps Script'));
             addLog('bad', 'ERROR', eventName);
         } finally {
+            clearTimeout(timer);
             setTimeout(() => {
                 busy = false;
                 if (scanning) setStatus('Scanning... Point camera at QR code');
@@ -243,11 +271,11 @@
             const sx = (video.videoWidth - targetSize) / 2;
             const sy = (video.videoHeight - targetSize) / 2;
 
-            canvas.width = 480;
-            canvas.height = 480;
-            ctx.drawImage(video, sx, sy, targetSize, targetSize, 0, 0, 480, 480);
+            canvas.width = targetSize;
+            canvas.height = targetSize;
+            ctx.drawImage(video, sx, sy, targetSize, targetSize, 0, 0, targetSize, targetSize);
 
-            const img = ctx.getImageData(0, 0, 480, 480);
+            const img = ctx.getImageData(0, 0, targetSize, targetSize);
             const code = window.jsQR(img.data, img.width, img.height, {
                 inversionAttempts: 'attemptBoth'
             });
@@ -257,7 +285,7 @@
                 const now = Date.now();
                 if (text !== lastScan.text || now - lastScan.time > 3500) {
                     lastScan = { text, time: now };
-                    setStatus('QR detected: ' + text.slice(0, 28));
+                    setStatus('QR detected');
                     sendAttendance(text);
                 }
             }
@@ -327,11 +355,12 @@
         setStatus('');
     }
 
+    document.addEventListener('visibilitychange', () => { if (document.hidden && scanning) stopCamera(); });
     $('startBtn').addEventListener('click', startCamera);
     $('stopBtn').addEventListener('click', stopCamera);
     $('manualBtn').addEventListener('click', () => {
         const text = $('manual').value.trim();
-        if (text) sendAttendance(text);
+        if (text) { sendAttendance(text); $('manual').value = ''; }
     });
 </script>
 </body>
