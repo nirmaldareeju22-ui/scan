@@ -182,10 +182,12 @@
 
         try {
             const payload = {
-                qr: text,
-                event: eventName,
-                pin: $('pin').value.trim()
-            };
+    action: 'attend',
+    qr: text,
+    event: eventName,
+    pin: $('pin').value.trim(),
+    device: navigator.userAgent.slice(0, 60)
+};
             const res = await fetch(GOOGLE_SCRIPT_URL, {
                 method: 'POST',
                 headers: { 'Content-Type': 'text/plain;charset=utf-8' },
@@ -199,9 +201,9 @@
                 throw new Error('Invalid JSON from Apps Script');
             }
 
-            const status = (data.status || '').toLowerCase();
-            const memberName = data.name || data.memberName || '';
-            const sub = data.message || data.reason || '';
+            const status = String(data.status || data.result || '').toLowerCase();
+const memberName = data.name || data.memberName || '';
+const sub = data.message || data.reason || (data.at ? `Marked at ${data.at}` : '');
 
             if (status === 'ok' || status === 'accepted') {
                 bumpCount('ok');
