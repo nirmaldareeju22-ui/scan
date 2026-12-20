@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <title>OPA - Attendance Scanner</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jsQR/1.4.0/jsQR.min.js"></script>
+    <style>
+        :root { --navy:#0f1f3d; --navy-l:#1c335e; --gold:#d4af37; --forest:#0f5132; --ok:#12794a; --warn:#b7791f; --bad:#c0392b; }
+        * { box-sizing: border-box; }
+        body { margin:0; font-family:'Inter','Segoe UI',Roboto,Arial,sans-serif; background:#f1f5f9; color:#1e293b; -webkit-font-smoothing:antialiased; }
+        header { background:var(--navy); color:#fff; border-bottom:4px solid var(--gold); padding:14px 16px; padding-top:calc(14px + env(safe-area-inset-top)); }
+        header h1 { margin:0; font-size:17px; font-weight:800; color:var(--gold); letter-spacing:.02em; }
+        header p { margin:3px 0 0; font-size:12px; color:#cbd5e1; }
+        main { max-width:560px; margin:0 auto; padding:14px; display:flex; flex-direction:column; gap:12px; }
+        .card { background:#fff; border:1px solid #e2e8f0; border-radius:14px; padding:14px; box-shadow:0 1px 3px rgba(15,31,61,.06); }
+        label { display:block; font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.06em; color:#475569; margin-bottom:5px; }
+        input[type=text], input[type=password], textarea { width:100%; padding:11px 12px; border:1px solid #cbd5e1; border-radius:10px; font:inherit; font-size:15px; outline:none; background:#fff; }
+        input:focus, textarea:focus { border-color:var(--navy); box-shadow:0 0 0 2px rgba(15,31,61,.15); }
+        .row { display:flex; gap:10px; }
+        .row > div { flex:1; min-width:0; }
+        button { font:inherit; font-weight:700; font-size:15px; border:0; border-radius:12px; padding:13px 16px; cursor:pointer; }
+        .btn-primary { background:var(--navy); color:var(--gold); width:100%; }
+        .btn-stop { background:#e2e8f0; color:#334155; width:100%; }
+        .btn-small { background:var(--forest); color:#fff; padding:11px 14px; font-size:14px; }
+        button:disabled { opacity:.55; }
+        #viewer { position:relative; background:#000; border-radius:14px; overflow:hidden; aspect-ratio:1/1; display:none; }
+        #viewer video { width:100%; height:100%; object-fit:cover; display:block; }
+        #viewer .frame { position:absolute; inset:18%; border:3px solid rgba(212,175,55,.9); border-radius:16px; box-shadow:0 0 0 999px rgba(0,0,0,.35); pointer-events:none; }
+        #result { border-radius:14px; padding:18px 16px; text-align:center; color:#fff; display:none; }
+        #result.ok { background:var(--ok); } #result.dup { background:var(--warn); } #result.bad { background:var(--bad); } #result.wait { background:#475569; }
+        #result .big { font-size:26px; font-weight:800; letter-spacing:.02em; }
+        #result .name { font-size:21px; font-weight:700; margin-top:8px; text-transform:uppercase; }
+        #result .sub { font-size:14px; opacity:.95; margin-top:4px; }
+        .stats { display:flex; gap:8px; }
+        .stat { flex:1; text-align:center; border-radius:12px; padding:10px 4px; background:#fff; border:1px solid #e2e8f0; }
+        .stat b { display:block; font-size:22px; }
+        .stat span { font-size:11px; text-transform:uppercase; letter-spacing:.05em; color:#64748b; font-weight:600; }
+        .stat.ok b { color:var(--ok); } .stat.dup b { color:var(--warn); } .stat.bad b { color:var(--bad); }
+        ul#log { list-style:none; margin:0; padding:0; }
+        ul#log li { display:flex; justify-content:space-between; gap:10px; padding:9px 0; border-bottom:1px solid #f1f5f9; font-size:13px; }
+        ul#log li:last-child { border-bottom:0; }
+        .tag { font-weight:700; font-size:11px; padding:2px 8px; border-radius:99px; color:#fff; white-space:nowrap; align-self:flex-start; }
+        .tag.ok { background:var(--ok); } .tag.dup { background:var(--warn); } .tag.bad { background:var(--bad); }
+        .muted { color:#64748b; font-size:12px; }
+        #msg { font-size:13px; color:var(--bad); font-weight:600; display:none; }
+        details summary { cursor:pointer; font-weight:700; font-size:13px; color:#334155; }
+    </style>
+</head>
+<body>
+<header>
+    <h1>OLD PREFECTS' ASSOCIATION &bull; ATTENDANCE</h1>
+    <p>Scan the QR on the member ID card. Only cards that match the Google Sheet are accepted.</p>
+</header>
+
+<main>
+    <section class="card">
+        <div class="row">
+            <div>
+                <label for="eventName">Event name (වැඩසටහන) *</label>
+                <input type="text" id="eventName" placeholder="e.g., AGM 2026-12-20" autocomplete="off">
+            </div>
+        </div>
+        <div class="row" id="pinRow" style="margin-top:10px; display:none;">
+            <div>
+                <label for="pin">Scanner PIN</label>
+                <input type="password" id="pin" inputmode="numeric" autocomplete="off">
+            </div>
+        </div>
+        <p class="muted" style="margin:10px 0 0">Each member can be marked once per event name. Use a new event name for a new meeting.</p>
+    </section>
+
+    <button class="btn-primary" id="startBtn" type="button">📷 Start Camera &amp; Scan</button>
+    <button class="btn-stop" id="stopBtn" type="button" style="display:none">⏹ Stop Camera</button>
+    <p id="msg"></p>
+
+    <div id="viewer"><video id="video" playsinline muted></video><div class="frame"></div></div>
+    <div id="result"></div>
+
+    <div class="stats">
+        <div class="stat ok"><b id="cOk">0</b><span>Accepted</span></div>
+        <div class="stat dup"><b id="cDup">0</b><span>Already</span></div>
+        <div class="stat bad"><b id="cBad">0</b><span>Rejected</span></div>
+    </div>
+
+    <section class="card">
+        <label>Recent scans (this session)</label>
+        <ul id="log"><li class="muted">No scans yet.</li></ul>
+    </section>
+
+    <section class="card">
+        <details>
+            <summary>Camera not working? Paste the QR text instead</summary>
+            <div style="margin-top:10px">
+                <textarea id="manual" rows="2" placeholder="OPA|OPAGCC2012005F|XXXXXXXXXX"></textarea>
+                <button class="btn-small" id="manualBtn" type="button" style="margin-top:8px">Check</button>
+                <p class="muted" style="margin:8px 0 0">The camera needs a secure (https) page. If you opened this file directly from your phone storage, host it on GitHub Pages / Netlify first.</p>
+            </div>
+        </details>
+    </section>
+</main>
+
+<canvas id="canvas" style="display:none"></canvas>
+
+<script>
+    // Same Google Apps Script Web App URL as the registration page
+    const GOOGLE_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbz3FKXbk4j45qS8G2l9qqXgrbpVKCwiakQKsp3OXDw20RIL8RUD027IJ5K3QuCRjeZO9Q/exec';
+
+    const $ = id => document.getElementById(id);
+    // Match both hex tokens and alphanumeric tokens generated by Apps Script
+    const QR_PATTERN = /^OPA\|OPAGCC\d{7,10}[A-F]\|[A-Z0-9]{6,64}$/
