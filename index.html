@@ -126,7 +126,7 @@
             o.connect(g); g.connect(a.destination); o.start(); o.stop(a.currentTime + 0.15);
         } catch (_) {}
     }
-    const QR_PATTERN = /^[A-Z0-9]{8}$/;   // QR contains ONLY the token issued by the Google Sheet
+    const QR_PATTERN = /^[A-Z0-9]{6,20}$/;   // QR contains ONLY the token issued by the Google Sheet
 
     const video = $('video');
     const canvas = $('canvas');
