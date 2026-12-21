@@ -98,9 +98,9 @@
 
     <section class="card">
         <details>
-            <summary>Camera not working? Type the QR token instead</summary>
+            <summary>Camera not working? Type the Member ID instead</summary>
             <div style="margin-top:10px">
-                <textarea id="manual" rows="2" placeholder="K7Q2M9XA"></textarea>
+                <textarea id="manual" rows="1" autocapitalize="characters" spellcheck="false" placeholder="OPAGCC2012003A"></textarea>
                 <button class="btn-small" id="manualBtn" type="button" style="margin-top:8px">Check</button>
                 <p class="muted" style="margin:8px 0 0">The camera needs a secure (https) page. If you opened this file directly from your phone storage, host it on GitHub Pages / Netlify first.</p>
             </div>
@@ -111,7 +111,7 @@
 <canvas id="canvas" style="display:none"></canvas>
 
 <script>
-    const GOOGLE_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbypPthow8K-cUEYwmOhf3TRi3xQzkf3Cvbw-kIwaKR9pRx0FAcXTFXTm5ekj0_4rs6wTQ/exec';
+    const GOOGLE_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycby748OLnop_zrqvMelaScY_GEcuBlr8o4ZEq4uNbgR2n12rgbKgwooP3k0HiofUx0FYxw/exec';
 
     const $ = id => document.getElementById(id);
     const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -126,7 +126,8 @@
             o.connect(g); g.connect(a.destination); o.start(); o.stop(a.currentTime + 0.15);
         } catch (_) {}
     }
-    const QR_PATTERN = /^[A-Z0-9]{6,20}$/;   // QR contains ONLY the token issued by the Google Sheet
+    const QR_PATTERN = /^[A-Z0-9]{6,20}$/;
+    const ID_PATTERN = /^OPAGCC\d{4,10}[A-Z]$/;   // Member ID typed by hand, e.g. OPAGCC2012003A   // QR contains ONLY the token issued by the Google Sheet
 
     const video = $('video');
     const canvas = $('canvas');
@@ -181,9 +182,10 @@
             showResult('bad', 'EVENT REQUIRED', '', 'Enter the event name first.');
             return;
         }
-        if (!QR_PATTERN.test(text)) {
+        const isId = ID_PATTERN.test(text);
+        if (!isId && !QR_PATTERN.test(text)) {
             bumpCount('bad'); feedback('bad');
-            showResult('bad', 'REJECTED', '', 'Invalid QR (not an OPA token).');
+            showResult('bad', 'REJECTED', '', 'Invalid QR token / Member ID.');
             addLog('bad', 'REJECTED', text.slice(0, 32) || 'EMPTY');
             return;
         }
@@ -206,7 +208,7 @@
         try {
             const payload = {
                 action: 'attend',
-                token: text,
+                ...(isId ? { memberId: text } : { token: text }),
                 event: eventName,
                 pin: $('pin').value.trim(),
                 device: navigator.userAgent.slice(0, 60)
